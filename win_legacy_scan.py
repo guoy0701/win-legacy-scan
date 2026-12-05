@@ -30,7 +30,7 @@ import subprocess
 import sys
 import zipfile
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 # ===========================================================================
 # 0. 依据（微软原文）
@@ -61,6 +61,26 @@ SOURCES = {
         "date": "2025-09-09",
         "title": "微软：Microsoft 365 Office 2508（Build 19127.20154）起 VBA 自带 RegExp；2508 以下在禁用/移除 VBScript 的 Windows 上 VBScript.RegExp 会失败",
         "url": "https://devblogs.microsoft.com/microsoft365dev/how-to-prepare-vba-projects-for-vbscript-deprecation/",
+    },
+    "ws2016_esu": {
+        "date": "2026-11-11 更新",
+        "title": "微软生命周期 FAQ：Windows Server 2016 扩展支持 2027-01-12 结束，ESU 最多 3 年（至 2030-01-08）；只限 Standard/Datacenter；要有效 SA、订阅许可或 SPLA；2016 的 ESU 在 Azure 上也收费；本地 ESU 每年 100% 完整许可价；pCore 每台最少 16 核、vCore 每台 VM 最少 8 核",
+        "url": "https://learn.microsoft.com/en-us/lifecycle/faq/extended-security-updates",
+    },
+    "arc_esu": {
+        "date": "2026-10-13 更新",
+        "title": "微软 Learn：Arc 版 ESU 在世纪互联运营的 Azure（中国区）不可用；Windows Server 2016 要 Connected Machine 代理 1.62 以上",
+        "url": "https://learn.microsoft.com/en-us/azure/azure-arc/servers/prepare-extended-security-updates",
+    },
+    "upgrade_paths": {
+        "date": "2026-04-14 更新",
+        "title": "微软 Learn：Windows Server 2016 可用安装介质直接就地升级到 2019/2022/2025；每次升级都要新版本许可；Server Core 与桌面体验不能互转；有 NIC Teaming 先停用",
+        "url": "https://learn.microsoft.com/en-us/windows-server/get-started/install-upgrade-migrate",
+    },
+    "sql2016": {
+        "date": "2025-10-23 更新",
+        "title": "微软生命周期：SQL Server 2016 扩展支持 2026-07-14 结束，ESU 第 1～3 年至 2029-07",
+        "url": "https://learn.microsoft.com/en-us/lifecycle/products/sql-server-2016",
     },
     "ps2": {
         "date": "2025-08（Win11 24H2）/ 2025-09（Server 2025）",
@@ -1254,7 +1274,155 @@ def doctor() -> list:
     res.append(("VBScript 引擎", "vbscript.dll 在（VBScript 可选功能已装）" if os.path.exists(vbs) else "vbscript.dll 不在：.vbs、VBScript.RegExp 已不可用"))
     osl = _ps("(Get-Module -ListAvailable OSLicense | Select-Object -First 1).Version.ToString()")
     res.append(("OSLicense 模块", ("有，版本 " + osl) if osl else "没找到：slmgr.vbs 暂时没有本机替代，等系统更新"))
+    info = _server_info()
+    if str(info.get("build")) in SERVER_BUILDS:
+        info = _server_info_ps(info)
+    res.extend(server_eol(info))
     return res
+
+
+# 10b. Windows Server 停支持自查（纯函数，doctor 调用；方便单测）
+# ---------------------------------------------------------------------------
+
+SERVER_BUILDS = {  # CurrentBuild -> (名称, 扩展支持结束日, 说明)
+    "9200": ("Windows Server 2012", "2023-10-10", "ESU 第 3 年已于 2026-10-13 结束，不再有任何补丁"),
+    "9600": ("Windows Server 2012 R2", "2023-10-10", "ESU 第 3 年已于 2026-10-13 结束，不再有任何补丁"),
+    "14393": ("Windows Server 2016", "2027-01-12", ""),
+}
+
+SQL_MAJOR = {"10": "SQL Server 2008/2008 R2", "11": "SQL Server 2012", "12": "SQL Server 2014",
+             "13": "SQL Server 2016", "14": "SQL Server 2017", "15": "SQL Server 2019",
+             "16": "SQL Server 2022", "17": "SQL Server 2025"}
+
+VM_HINTS = ("virtual", "vmware", "kvm", "qemu", "hvm domu", "openstack", "bochs", "xen", "alibaba cloud ecs",
+            "cvm", "huawei cloud")
+
+
+def esu_min_cores(is_vm, cores_per_proc, vcpus=0):
+    """ESU 最少计费核数（微软 FAQ）：虚机 vCore 每台最少 8；物理机 pCore 每颗 CPU 最少 8、每台最少 16。"""
+    if is_vm:
+        return max(8, int(vcpus or 0))
+    per = sum(max(8, int(c or 0)) for c in (cores_per_proc or [0]))
+    return max(16, per)
+
+
+def server_eol(info: dict, today=None) -> list:
+    """info 键：build, product, edition_id, install_type, channel, model, manufacturer,
+    cores_per_proc(list), vcpus, lbfo_teams(int), sql(list of (实例, 版本号))。返回 [(项, 说明)]。"""
+    import datetime as _dt
+    today = today or _dt.date.today()
+    build = str(info.get("build") or "")
+    res = []
+    sql = info.get("sql") or []
+    for inst, ver in sql:
+        major = (ver or "").split(".")[0]
+        name = SQL_MAJOR.get(major, "SQL Server（版本 %s）" % ver)
+        if major in ("10", "11", "12"):
+            res.append(("SQL Server", "%s %s：%s，扩展支持早已结束" % (inst, ver, name)))
+        elif major == "13":
+            res.append(("SQL Server", "%s %s：SQL Server 2016，扩展支持 2026-07-14 已结束（%s）" % (inst, ver, SOURCES["sql2016"]["url"])))
+        else:
+            res.append(("SQL Server", "%s %s：%s" % (inst, ver, name)))
+    if build not in SERVER_BUILDS:
+        return res
+    name, end, note = SERVER_BUILDS[build]
+    end_d = _dt.date(*map(int, end.split("-")))
+    days = (end_d - today).days
+    if build != "14393":
+        res.insert(0, ("Server 停支持", "%s：%s。建议直接迁到 2022/2025 或换系统" % (name, note)))
+        return res
+    edition = (info.get("edition_id") or "").lower()
+    product = info.get("product") or name
+    if days > 0:
+        head = "%s：扩展支持 2027-01-12 结束（美国太平洋时间当天，约北京时间 1-13 下午），还剩 %d 天；之后没有安全补丁" % (product, days)
+    else:
+        head = "%s：扩展支持已于 2027-01-12 结束，没买 ESU 就不再有安全补丁" % product
+    res.insert(0, ("Server 停支持", head))
+    items = []
+    if "solution" in edition or "essentials" in product.lower():
+        items.append(("ESU 资格", "Essentials 版不在 ESU 范围（只有 Standard/Datacenter），只能升级或迁移"))
+    channel = (info.get("channel") or "").upper()
+    if channel.startswith("OEM"):
+        items.append(("许可通道", "%s：OEM 预装许可。买 ESU 要有效 SA/订阅/SPLA，OEM 一般没有 SA；微软 FAQ 对 OEM 的建议是迁到受支持版本" % info.get("channel")))
+    elif channel.startswith("VOLUME"):
+        items.append(("许可通道", "%s：批量许可。有有效 SA 才能买 ESU；本地 ESU 每年按 100%% 完整许可价计" % info.get("channel")))
+    elif channel.startswith("RETAIL"):
+        items.append(("许可通道", "Retail：零售许可，没有 SA，买不了 ESU"))
+    elif channel:
+        items.append(("许可通道", channel))
+    model = ("%s %s" % (info.get("manufacturer") or "", info.get("model") or "")).lower()
+    is_vm = any(h in model for h in VM_HINTS)
+    mc = esu_min_cores(is_vm, info.get("cores_per_proc") or [], info.get("vcpus") or 0)
+    items.append(("ESU 计费核数", "%s，按微软最低计费规则至少 %d 核（%s）" % (
+        "看起来是虚拟机（%s）" % model.strip() if is_vm else "看起来是物理机",
+        mc, "vCore 每台 VM 最少 8" if is_vm else "pCore 每颗 CPU 最少 8、每台最少 16")))
+    items.append(("国内注意", "Arc 版 ESU 在世纪互联 Azure（中国区）不可用；走 Arc 要国际版 Azure 订阅、代理 ≥1.62、30 天内至少联网一次。不走 Arc 只能经批量许可/CSP 买 ESU 许可（MAK 密钥），同样要 SA"))
+    up = "可用安装介质直接就地升级到 2019/2022/2025（每次升级都要买新版本许可"
+    if (info.get("install_type") or "").lower() == "server core":
+        up += "；Server Core 升级后仍是 Server Core"
+    up += "）"
+    if int(info.get("lbfo_teams") or 0) > 0:
+        up += "；本机有 %d 个 NIC Teaming，就地升级前要先停用" % int(info["lbfo_teams"])
+    items.append(("升级路径", up))
+    res[1:1] = items
+    res.append(("依据", "；".join(SOURCES[k]["url"] for k in ("ws2016_esu", "arc_esu", "upgrade_paths"))))
+    return res
+
+
+def _server_info() -> dict:
+    info = {}
+    try:
+        import winreg
+        k = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+        for key, name in (("build", "CurrentBuild"), ("product", "ProductName"), ("edition_id", "EditionID"),
+                          ("install_type", "InstallationType")):
+            try:
+                info[key] = str(winreg.QueryValueEx(k, name)[0])
+            except OSError:
+                pass
+    except (ImportError, OSError):
+        return info
+    try:
+        import winreg
+        sql = []
+        k = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL")
+        i = 0
+        while True:
+            try:
+                inst, iid, _ = winreg.EnumValue(k, i)
+            except OSError:
+                break
+            i += 1
+            try:
+                s2 = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Microsoft SQL Server\%s\Setup" % iid)
+                sql.append((inst, str(winreg.QueryValueEx(s2, "Version")[0])))
+            except OSError:
+                sql.append((inst, ""))
+        info["sql"] = sql
+    except (ImportError, OSError):
+        pass
+    return info
+
+
+def _server_info_ps(info: dict) -> dict:
+    """只在 Windows Server 上多问几样（PowerShell CIM，只读，可能要十几秒）。"""
+    out = _ps("$p=@(Get-CimInstance Win32_Processor); $c=Get-CimInstance Win32_ComputerSystem; "
+              "$l=Get-CimInstance SoftwareLicensingProduct -Filter \"PartialProductKey IS NOT NULL AND "
+              "ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f'\" | Select-Object -First 1; "
+              "$t=0; try { $t=@(Get-NetLbfoTeam -ErrorAction Stop).Count } catch {}; "
+              "[pscustomobject]@{cores=@($p | ForEach-Object { $_.NumberOfCores }); vcpus=$c.NumberOfLogicalProcessors; "
+              "model=$c.Model; manufacturer=$c.Manufacturer; channel=$l.ProductKeyChannel; lbfo=$t} | ConvertTo-Json -Compress",
+              timeout=90)
+    try:
+        d = json.loads(out) if out else {}
+    except ValueError:
+        d = {}
+    cores = d.get("cores") or []
+    if not isinstance(cores, list):
+        cores = [cores]
+    info.update(cores_per_proc=cores, vcpus=d.get("vcpus") or 0, model=d.get("model") or "",
+                manufacturer=d.get("manufacturer") or "", channel=d.get("channel") or "", lbfo_teams=d.get("lbfo") or 0)
+    return info
 
 
 # ===========================================================================
@@ -1294,7 +1462,7 @@ def main(argv=None) -> int:
     t = sub.add_parser("template", help="打印现成模板")
     t.add_argument("name", choices=sorted(TEMPLATES))
     t.add_argument("-o", "--out", default="-")
-    sub.add_parser("doctor", help="本机自查：wmic、VBScript、OSLicense 还在不在（只读）")
+    sub.add_parser("doctor", help="本机自查：wmic、VBScript、OSLicense 还在不在；Windows Server 2012/2016 停支持、ESU 资格和计费核数、SQL Server 版本（只读）")
     a = ap.parse_args(argv)
 
     if a.cmd == "scan":

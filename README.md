@@ -8,6 +8,7 @@
 - **VBScript**：约 2027 年起默认不启用，之后从 Windows 移除；Windows Server 2028（预览）已列入移除。`.vbs`、`cscript xxx.vbs`、`slmgr.vbs`、`winrm`、打印管理 `prn*.vbs` 都在其中。
 - **VBA 里的 `VBScript.RegExp`**、工程引用“Microsoft VBScript Regular Expressions 5.5”：Microsoft 365 Office 2508 以下，遇到 Windows 禁用/移除 VBScript 就会报错。
 - **PowerShell 2.0**：已移除（KB5065506），`powershell -Version 2` 会改用 5.1。
+- **Windows Server 2016**：扩展支持 **2027-01-12** 结束。国内企业多半**买不到 ESU**：Arc 版 ESU 在世纪互联 Azure（中国区）不可用；ESU 要有效 SA，OEM 预装许可一般没有；Essentials 版不在范围；2016 的 ESU 在 Azure 上也收费。`doctor` 在 2016 上会说清这几条（见下）。
 
 这个工具扫一遍目录，逐条告诉你**哪一行、为什么、什么时候坏、改成什么**，每条风险旁边标微软原文的日期和链接。
 
@@ -35,6 +36,21 @@ python win_legacy_scan.py scan D:\脚本目录 -o 报告.html
 ```
 
 `doctor` 只读地看本机：wmic.exe 还在不在、vbscript.dll 在不在、有没有 OSLicense 模块、系统版本。
+
+在 **Windows Server 2016 / 2012 R2** 上，`doctor` 还会多查几样（v0.2 起，PowerShell CIM 只读查询，可能要十几秒）：
+
+```text
+Server 停支持    Windows Server 2016 Standard：扩展支持 2027-01-12 结束（美国太平洋时间当天，约北京时间 1-13 下午），还剩 38 天；之后没有安全补丁
+许可通道        OEM:DM：OEM 预装许可。买 ESU 要有效 SA/订阅/SPLA，OEM 一般没有 SA；微软 FAQ 对 OEM 的建议是迁到受支持版本
+ESU 计费核数    看起来是物理机，按微软最低计费规则至少 20 核（pCore 每颗 CPU 最少 8、每台最少 16）
+国内注意        Arc 版 ESU 在世纪互联 Azure（中国区）不可用；走 Arc 要国际版 Azure 订阅、代理 ≥1.62、30 天内至少联网一次。不走 Arc 只能经批量许可/CSP 买 ESU 许可（MAK 密钥），同样要 SA
+升级路径        可用安装介质直接就地升级到 2019/2022/2025（每次升级都要买新版本许可）；本机有 1 个 NIC Teaming，就地升级前要先停用
+SQL Server      MSSQLSERVER 13.0.5026.0：SQL Server 2016，扩展支持 2026-07-14 已结束
+```
+
+（上面是两路 10 核戴尔物理机、OEM 许可、装了 SQL Server 2016 的模拟输出。）版本看注册表 CurrentBuild（14393 = 2016），许可通道看 `SoftwareLicensingProduct.ProductKeyChannel`，核数看 `Win32_Processor.NumberOfCores`，虚拟机按 `Win32_ComputerSystem` 的厂商/型号猜，SQL Server 看注册表 `Instance Names\SQL`。不联网、不改任何设置。
+
+依据：[微软生命周期 ESU FAQ](https://learn.microsoft.com/en-us/lifecycle/faq/extended-security-updates)（2026-11-11 更新）、[Arc 版 ESU 准备](https://learn.microsoft.com/en-us/azure/azure-arc/servers/prepare-extended-security-updates)（2026-10-13 更新，“aren't available in Microsoft Azure operated by 21Vianet regions”）、[升级路径](https://learn.microsoft.com/en-us/windows-server/get-started/install-upgrade-migrate)（2026-04-14 更新）、[SQL Server 2016 生命周期](https://learn.microsoft.com/en-us/lifecycle/products/sql-server-2016)。
 
 ## 用法
 
@@ -103,7 +119,7 @@ for /f "usebackq delims=" %%a in (`powershell -NoProfile -Command "Get-Date -For
 python -m unittest -v test_win_legacy_scan
 ```
 
-44 项。在 Windows 上会多跑几项**真执行**的测试：把生成的 `for /f` 写法、机器码模板（含塞进各种占位值看降级）、`for-f` 模板交给 cmd + PowerShell 跑，把给 VBA 的 `winmgmts` 写法交给 cscript 跑，核对取到的值。
+53 项（含 9 项 Server 停支持自查）。在 Windows 上会多跑几项**真执行**的测试：把生成的 `for /f` 写法、机器码模板（含塞进各种占位值看降级）、`for-f` 模板交给 cmd + PowerShell 跑，把给 VBA 的 `winmgmts` 写法交给 cscript 跑，核对取到的值。
 
 ### VBA 提取是怎么验证的
 
@@ -152,7 +168,7 @@ Also included:
 
 - the full table of 81 WMIC aliases mapped to WMI classes, read from the OS's own `MSFT_CliAlias` definitions;
 - a batch/PowerShell machine-ID template that falls back when UUID or serial numbers are empty, all-zero, or "To be filled by O.E.M.";
-- a read-only `doctor` command that checks the local machine.
+- a read-only `doctor` command that checks the local machine. On Windows Server 2016 (v0.2+) it also reports the 2027-01-12 end of support, ESU eligibility (Essentials excluded, Software Assurance required, OEM licenses usually not eligible, Arc-enabled ESU not available in Azure operated by 21Vianet), the minimum billable ESU core count, in-place upgrade paths, and SQL Server 2016 instances.
 
 ```bash
 python win_legacy_scan.py scan C:\scripts -o report.html

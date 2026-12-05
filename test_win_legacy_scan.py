@@ -627,6 +627,65 @@ class TestCli(unittest.TestCase):
         self.assertTrue(out.strip())
 
 
+class TestServerEol(unittest.TestCase):
+    """Windows Server 2012/2016 停支持自查（纯函数，各平台都跑）。"""
+
+    def eol(self, **kw):
+        import datetime
+        return dict(W.server_eol(kw, datetime.date(2026, 12, 5)))
+
+    def test_ws2016_oem_physical(self):
+        r = self.eol(build="14393", product="Windows Server 2016 Standard", edition_id="ServerStandard",
+                     channel="OEM:DM", model="PowerEdge R730", manufacturer="Dell Inc.",
+                     cores_per_proc=[10, 10], vcpus=40, lbfo_teams=2)
+        self.assertIn("还剩 38 天", r["Server 停支持"])
+        self.assertIn("OEM", r["许可通道"])
+        self.assertIn("至少 20 核", r["ESU 计费核数"])
+        self.assertIn("世纪互联", r["国内注意"])
+        self.assertIn("2 个 NIC Teaming", r["升级路径"])
+
+    def test_ws2016_small_physical_min16(self):
+        r = self.eol(build="14393", product="Windows Server 2016 Standard", cores_per_proc=[4])
+        self.assertIn("至少 16 核", r["ESU 计费核数"])
+
+    def test_ws2016_two_small_cpus(self):
+        r = self.eol(build="14393", product="Windows Server 2016 Standard", cores_per_proc=[4, 4])
+        self.assertIn("至少 16 核", r["ESU 计费核数"])
+
+    def test_ws2016_vm(self):
+        r = self.eol(build="14393", product="Windows Server 2016 Datacenter", channel="Volume:GVLK",
+                     model="VMware Virtual Platform", manufacturer="VMware, Inc.", cores_per_proc=[4], vcpus=4,
+                     install_type="Server Core")
+        self.assertIn("虚拟机", r["ESU 计费核数"])
+        self.assertIn("至少 8 核", r["ESU 计费核数"])
+        self.assertIn("批量许可", r["许可通道"])
+        self.assertIn("Server Core", r["升级路径"])
+
+    def test_ws2016_essentials(self):
+        r = self.eol(build="14393", product="Windows Server 2016 Essentials", edition_id="ServerSolution")
+        self.assertIn("Essentials", r["ESU 资格"])
+
+    def test_after_end(self):
+        import datetime
+        r = dict(W.server_eol({"build": "14393", "product": "Windows Server 2016 Standard"}, datetime.date(2027, 2, 1)))
+        self.assertIn("已于 2027-01-12 结束", r["Server 停支持"])
+
+    def test_ws2012r2(self):
+        r = self.eol(build="9600")
+        self.assertIn("2026-10-13", r["Server 停支持"])
+
+    def test_client_and_sql(self):
+        r = self.eol(build="26100", sql=[("SQLEXPRESS", "13.0.6300.2")])
+        self.assertNotIn("Server 停支持", r)
+        self.assertIn("SQL Server 2016", r["SQL Server"])
+
+    def test_min_cores(self):
+        self.assertEqual(W.esu_min_cores(False, [6]), 16)
+        self.assertEqual(W.esu_min_cores(False, [12, 12]), 24)
+        self.assertEqual(W.esu_min_cores(True, [], 2), 8)
+        self.assertEqual(W.esu_min_cores(True, [], 12), 12)
+
+
 @unittest.skipUnless(IS_WIN, "只在 Windows 上跑")
 class TestOnWindows(unittest.TestCase):
     """把生成的写法真的交给 cmd / PowerShell 执行。"""
